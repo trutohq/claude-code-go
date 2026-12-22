@@ -102,7 +102,7 @@ func fakeMain() int {
 	if len(args) == 1 && args[0] == "--version" {
 		v := os.Getenv("FAKECLAUDE_VERSION")
 		if v == "" {
-			v = "2.1.296"
+			v = "2.1.354"
 		}
 		fmt.Printf("%s (Claude Code)\n", v)
 		return 0
@@ -156,10 +156,23 @@ func fakeMain() int {
 		in.log, _ = os.Create(filepath.Join(logDir, "stdin.jsonl"))
 	}
 	var frozen atomic.Bool
+	awaitInit := false
+	for _, a := range args {
+		awaitInit = awaitInit || a == "--await-initialize"
+	}
 	go func() {
 		sc := bufio.NewScanner(os.Stdin)
 		sc.Buffer(make([]byte, 1<<20), 64<<20)
-		for sc.Scan() {
+		for first := true; sc.Scan(); first = false {
+			// As the real CLI: with --await-initialize the first line must be
+			// the initialize control request, or it exits.
+			if first && awaitInit {
+				var m map[string]any
+				if json.Unmarshal(sc.Bytes(), &m) != nil || str(m, "type") != "control_request" || str(m, "request", "subtype") != "initialize" {
+					fmt.Fprintln(os.Stderr, "initialize_not_first: Claude Code was started with --await-initialize, and its first stdin line was not the initialize control request")
+					os.Exit(1)
+				}
+			}
 			if frozen.Load() {
 				select {} // stop reading: the pipe fills up
 			}

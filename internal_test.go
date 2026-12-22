@@ -26,7 +26,7 @@ func TestBuildArgsUsesEqualsForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose",
-		"--resume=--dangerous", "--model=-x", "--append-system-prompt-file=/p.md",
+		"--resume=--dangerous", "--await-initialize", "--model=-x", "--append-system-prompt-file=/p.md",
 		"--disallowedTools=Bash(rm *),WebFetch", "--permission-mode=acceptEdits", "--setting-sources=",
 		"--permission-prompt-tool=stdio", "--include-partial-messages", "--fork-session"}
 	if !slices.Equal(args, want) {
@@ -36,6 +36,15 @@ func TestBuildArgsUsesEqualsForm(t *testing.T) {
 	if !slices.Contains(args, "--permission-mode="+DefaultPermissionMode) || !slices.Contains(args, "--permission-prompts=none") ||
 		!slices.Contains(args, "--setting-sources=") {
 		t.Errorf("defaults = %q", args)
+	}
+	if slices.Contains(args, "--await-initialize") {
+		t.Errorf("a fresh start awaits initialize: %q", args)
+	}
+	for _, extra := range [][]string{{"--await-initialize"}, {"--sdk-url=ws://h"}, {"--sdk-url", "ws://h"}} {
+		args, _ = buildArgs(agent.Options{Resume: "s1", ExtraArgs: extra})
+		if n := strings.Count(strings.Join(args, " "), "--await-initialize"); n != len(slices.DeleteFunc(slices.Clone(extra), func(a string) bool { return a != "--await-initialize" })) {
+			t.Errorf("extra %q: args = %q", extra, args)
+		}
 	}
 	args, _ = buildArgs(agent.Options{SettingSources: []string{"user", "local"}})
 	if !slices.Contains(args, "--setting-sources=user,local") {

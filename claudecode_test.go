@@ -214,7 +214,7 @@ func TestSessionFlow(t *testing.T) {
 		initOK(),
 		{"op": "read", "type": "user"},
 		emit(map[string]any{"type": "system", "subtype": "init", "cwd": work, "session_id": sid, "model": "claude-haiku-5-5",
-			"permissionMode": "default", "claude_code_version": "2.1.296", "tools": []string{"Read", "Write", "AskUserQuestion"},
+			"permissionMode": "default", "claude_code_version": "2.1.354", "tools": []string{"Read", "Write", "AskUserQuestion"},
 			"mcp_servers": []any{map[string]any{"name": "tools", "status": "connected"}}}),
 		emit(map[string]any{"type": "system", "subtype": "session_state_changed", "state": "running", "session_id": sid}),
 		emitRaw(assistant),
@@ -263,7 +263,7 @@ func TestSessionFlow(t *testing.T) {
 		t.Fatalf("kinds = %v, want %v", kinds, want)
 	}
 	in := byKind[agent.KindInit].Init
-	if in == nil || in.Model != "claude-haiku-5-5" || in.PermissionMode != "default" || in.Version != "2.1.296" ||
+	if in == nil || in.Model != "claude-haiku-5-5" || in.PermissionMode != "default" || in.Version != "2.1.354" ||
 		!slices.Contains(in.Tools, "AskUserQuestion") || len(in.MCPServers) != 1 || in.MCPServers[0].Status != "connected" {
 		t.Errorf("init = %+v", in)
 	}
@@ -338,7 +338,7 @@ func TestSessionFlow(t *testing.T) {
 }
 
 func TestPermissionAllowDenyUpdatedInput(t *testing.T) {
-	reqs := make(chan agent.PermissionRequest, 4)
+	reqs := make(chan agent.PermissionRequest, 5)
 	perm := func(ctx context.Context, r agent.PermissionRequest) (agent.PermissionDecision, error) {
 		reqs <- r
 		switch r.ToolUseID {
@@ -349,6 +349,8 @@ func TestPermissionAllowDenyUpdatedInput(t *testing.T) {
 				UpdatedPermissions: json.RawMessage(`[{"type":"setMode","mode":"acceptEdits","destination":"session"}]`)}, nil
 		case "t3":
 			return agent.PermissionDecision{Message: "not in this project", Interrupt: true}, nil
+		case "t5":
+			return agent.PermissionDecision{Message: " \n"}, nil
 		default:
 			return agent.PermissionDecision{}, errors.New("boom")
 		}
@@ -364,6 +366,7 @@ func TestPermissionAllowDenyUpdatedInput(t *testing.T) {
 		request("p2", canUse("t2")),
 		request("p3", canUse("t3")),
 		request("p4", canUse("t4")),
+		request("p5", canUse("t5")),
 	}, agent.Options{Permission: perm})
 
 	jsonEq(t, h.echo("p1"), `{"subtype":"success","request_id":"p1","response":{"behavior":"allow","updatedInput":{"file_path":"/w/a.txt","content":"hi"}}}`)
@@ -371,6 +374,8 @@ func TestPermissionAllowDenyUpdatedInput(t *testing.T) {
 		"updatedPermissions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]}}`)
 	jsonEq(t, h.echo("p3"), `{"subtype":"success","request_id":"p3","response":{"behavior":"deny","message":"not in this project","interrupt":true}}`)
 	jsonEq(t, h.echo("p4"), `{"subtype":"error","request_id":"p4","error":"boom"}`)
+	// A blank message would end up as an empty error tool result, which the API refuses.
+	jsonEq(t, h.echo("p5"), `{"subtype":"success","request_id":"p5","response":{"behavior":"deny","message":"Denied"}}`)
 
 	r := <-reqs
 	if r.ToolName != "Write" || r.DisplayName != "Write" || r.Description != "a.txt" || r.IsQuestion() || len(r.Raw) == 0 {
@@ -506,7 +511,7 @@ func TestInterrupt(t *testing.T) {
 func TestRateLimitEvent(t *testing.T) {
 	h := mustStart(t, []step{
 		initOK(),
-		// As observed from CLI 2.1.296.
+		// As observed from the real CLI (2.1.296).
 		emitRaw(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1792882800,"rateLimitType":"five_hour","utilization":1,"overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"surpassedThreshold":0.75,"unifiedWindows":{"five_hour":{"utilization":1,"resetsAt":1792882800}}},"uuid":"u1","session_id":"s1"}`),
 		emitRaw(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"seven_day"},"session_id":"s1"}`),
 		emitRaw(`{"type":"rate_limit_event","session_id":"s1"}`),
@@ -716,7 +721,7 @@ func TestInProcessTools(t *testing.T) {
 	h := mustStart(t, []step{
 		// The real CLI initializes SDK servers before it answers initialize.
 		{"op": "read", "type": "control_request", "subtype": "initialize"},
-		request("m1", mcp("tools", `{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.296"}},"jsonrpc":"2.0","id":0}`)),
+		request("m1", mcp("tools", `{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.354"}},"jsonrpc":"2.0","id":0}`)),
 		{"op": "reply_last", "reply": map[string]any{"claude_code_version": claudecode.TestedVersion}},
 		request("m2", mcp("tools", `{"jsonrpc":"2.0","method":"notifications/initialized"}`)),
 		request("m3", mcp("tools", `{"method":"tools/list","jsonrpc":"2.0","id":1}`)),
@@ -858,6 +863,34 @@ func TestHookCallbackDefer(t *testing.T) {
 	}
 	if err := h.drain(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A resume after a deferred tool call: the CLI may rerun the call at once, so
+// it is told to read initialize (which registers the hooks) first.
+func TestResumeAwaitsInitialize(t *testing.T) {
+	hook := func(ctx context.Context, in claudecode.HookInput) (json.RawMessage, error) {
+		return json.RawMessage(`{}`), nil
+	}
+	initRead := initOK()
+	initRead["echo"] = true
+	h, err := start(t, nil, []step{
+		initRead,
+		request("h1", map[string]any{"subtype": "hook_callback", "callback_id": "hook_0", "tool_use_id": "tu_1",
+			"input": map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": "deploy"}}}),
+		{"op": "exit", "code": 0},
+	}, agent.Options{Resume: "3f0b8f9e-6a51-4c43-9d55-2f5a8d0e1c7a"}, claudecode.Extra{Hooks: map[string][]claudecode.HookMatcher{
+		"PreToolUse": {{Matcher: "Bash", Callbacks: []claudecode.HookFunc{hook}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonEq(t, h.echo("h1"), `{"subtype":"success","request_id":"h1","response":{}}`)
+	if err := h.drain(); err != nil {
+		t.Fatal(err)
+	}
+	if args := h.args(); !slices.Contains(args, "--await-initialize") {
+		t.Errorf("args = %q", args)
 	}
 }
 

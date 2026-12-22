@@ -935,8 +935,10 @@ func (s *Session) canUseTool(ctx context.Context, raw json.RawMessage) (any, err
 // answers to a question are returned inside it as "answers".
 func permissionResponse(input json.RawMessage, dec agent.PermissionDecision) (map[string]any, error) {
 	if !dec.Allow {
+		// The CLI can put the message in an error tool result, and the API
+		// refuses one with blank content.
 		msg := dec.Message
-		if msg == "" {
+		if strings.TrimSpace(msg) == "" {
 			msg = "Denied"
 		}
 		out := map[string]any{"behavior": "deny", "message": msg}

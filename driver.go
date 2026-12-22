@@ -21,7 +21,7 @@ import (
 // TestedVersion is the Claude Code CLI version this driver was verified
 // against. The protocol is not a documented stable API: upgrade by re-running
 // the integration test (docs/protocol.md) and then bumping this.
-const TestedVersion = "2.1.296"
+const TestedVersion = "2.1.354"
 
 // Name is the driver name.
 const Name = "claude-code"
@@ -322,6 +322,19 @@ const DefaultPermissionMode = "default"
 
 // buildArgs builds the CLI arguments. Values are passed as --flag=value so a
 // value that starts with "-" can never be read as another flag.
+// awaitInitialize reports whether --await-initialize may be added: not when
+// the extra arguments pass it already, or pass --sdk-url, which the CLI
+// refuses together with it.
+func awaitInitialize(extra []string) bool {
+	for _, a := range extra {
+		flag, _, _ := strings.Cut(a, "=")
+		if flag == "--await-initialize" || flag == "--sdk-url" {
+			return false
+		}
+	}
+	return true
+}
+
 func buildArgs(opts agent.Options) ([]string, error) {
 	args := []string{
 		"-p",
@@ -336,6 +349,13 @@ func buildArgs(opts agent.Options) ([]string, error) {
 	}
 	add("session-id", opts.SessionID)
 	add("resume", opts.Resume)
+	if opts.Resume != "" && awaitInitialize(opts.ExtraArgs) {
+		// On a resume the CLI may rerun a tool call a hook deferred before it
+		// has read initialize, which registers the hooks and the permission
+		// callback. This flag makes it read initialize first; the driver
+		// always writes initialize as its first line.
+		args = append(args, "--await-initialize")
+	}
 	add("model", opts.Model)
 	add("effort", opts.Effort)
 	add("append-system-prompt", opts.AppendSystemPrompt)
@@ -384,7 +404,7 @@ func buildArgs(opts agent.Options) ([]string, error) {
 		args = append(args, "--strict-mcp-config")
 	}
 	// Plugins are loaded with no setting sources: their agents and skills
-	// show as "<plugin>:<name>" (verified on 2.1.296, docs/protocol.md).
+	// show as "<plugin>:<name>" (docs/protocol.md).
 	for _, d := range opts.PluginDirs {
 		add("plugin-dir", d)
 	}
@@ -413,7 +433,7 @@ var allowedEnv = []string{
 var allowedEnvPrefixes = []string{"LC_"}
 
 // parentSessionEnv are variables a parent Claude Code session sets for its
-// own children (the CLI's own child-session list on 2.1.296, minus SHELL and
+// own children (the CLI's own child-session list, read on 2.1.296, minus SHELL and
 // TMPDIR, which the allowlist keeps, plus a few more seen in practice).
 // Inherited by a session we start, they would make it think it runs inside
 // that parent (wrong entrypoint, messaging socket, session id, trace, git
