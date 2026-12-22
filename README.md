@@ -23,7 +23,7 @@ Pre-1.0. The API can change between minor versions until 1.0.
 
 | | |
 |---|---|
-| Tested CLI version | **2.1.296** (`claudecode.TestedVersion`) |
+| Tested CLI version | **2.1.354** (`claudecode.TestedVersion`) |
 | Platforms | Linux (full process cleanup), macOS and other Unix (process-group cleanup only). Windows builds but only the CLI process itself is stopped. CI runs on Linux. |
 | Protocol notes | [docs/protocol.md](docs/protocol.md): every flag, line type and control request the driver relies on, with what was verified and how |
 
@@ -105,7 +105,7 @@ When `Options.Permission` is set, the CLI asks it before each tool call that is 
 - `agent.Allow()`, `agent.Deny(msg)`, or a `PermissionDecision` with `UpdatedInput` (change the tool's input) or `Interrupt` (deny and stop the turn).
 - An error or a panic in the callback is a denial.
 - `AskUserQuestion` arrives as a request with `req.IsQuestion()` true and `req.Questions` parsed. Answer it with `agent.Answer(map[question]label)` or `agent.AnswerMulti`. An allow without answers is refused, so a blanket "allow everything" callback cannot skip a question meant for a person.
-- No question timeout was found on this path on 2.1.296, so a person can take as long as they need (details in [docs/protocol.md](docs/protocol.md)).
+- No question timeout applies on this path (checked on 2.1.296 and 2.1.354), so a person can take as long as they need (details in [docs/protocol.md](docs/protocol.md)).
 
 ## Hooks
 
@@ -143,7 +143,7 @@ opts.AllowedTools = append(opts.AllowedTools, "mcp__tickets__comment") // else e
 
 - In-process tools are permission-checked like any other tool. List them in `AllowedTools` to skip the prompt.
 - A handler error or panic becomes a tool result with `isError: true`, which the model reads. The session goes on.
-- On 2.1.296 the CLI defers MCP tool schemas: the model first loads the tool with `ToolSearch`, which costs one extra turn. Allow for it in `MaxTurns`.
+- The CLI defers MCP tool schemas: the model first loads the tool with `ToolSearch`, which costs one extra turn. Allow for it in `MaxTurns`.
 - External MCP servers go in `Options.MCPConfig` (paths or JSON, as for `--mcp-config`). Set `StrictMCPConfig` to ignore every server you did not list, including the user's and any claude.ai connectors.
 
 ## Resume

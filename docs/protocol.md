@@ -5,11 +5,15 @@ Anthropic's Agent SDKs. The code is package `claudecode` at the root of this mod
 agent-neutral interface it implements is package `agent`. This page is what that code relies on,
 verified against the real CLI.
 
-- **Tested CLI version: 2.1.296** (`claudecode.TestedVersion`), verified 2026-10-21 by hand probes
-  and by `TestRealCLI`.
+- **Tested CLI version: 2.1.354** (`claudecode.TestedVersion`), verified 2026-12-22 against the
+  release binary: the `--help` diff, the hidden flags, the strings below, `TestRealCLICredential`
+  and the fake-CLI suite. 2.1.296 was verified 2026-10-21 by hand probes and by `TestRealCLI`.
+  What changed between them is under "Changes in 2.1.354" below. Notes that name 2.1.296 are
+  what was probed then.
 - Ported from the Python Agent SDK `claude-agent-sdk-python` 0.2.170 (commit `dd27b70`,
   2026-10-21): `_internal/query.py`, `_internal/transport/subprocess_cli.py`, `types.py`,
-  `_internal/message_parser.py`. Cross-checked against `severity1/claude-agent-sdk-go` (commit
+  `_internal/message_parser.py`. Its changes to those files through commit `9f55f01` (2026-12-16)
+  were read for 2.1.354. Cross-checked against `severity1/claude-agent-sdk-go` (commit
   `d167fbe`). Both MIT. No code was copied; the Go is written from scratch. See [NOTICE](../NOTICE).
 - The protocol is **not a documented stable API**. That is why the version is pinned and checked.
 
@@ -22,6 +26,7 @@ claude -p --input-format=stream-json --output-format=stream-json --verbose
   --setting-sources=<list>                    always passed; empty by default
   --permission-prompt-tool=stdio              when the host answers prompts
   --permission-prompts=none                   when it does not
+  --await-initialize                          on a resume (see below)
   [--model= --effort= --max-turns= --append-system-prompt[-file]=
    --allowedTools= --disallowedTools= --mcp-config=... --strict-mcp-config
    --include-partial-messages --plugin-dir=... --settings=...]
@@ -31,7 +36,13 @@ claude -p --input-format=stream-json --output-format=stream-json --verbose
   two-token form a value starting with `-` would be parsed as another flag.
 - `--mcp-config` may be repeated; each one is merged (verified with two configs).
 - `--permission-prompt-tool`, `--append-system-prompt-file` and `--max-turns` are **hidden**: they
-  are not in `claude --help` on 2.1.296, but they work.
+  are not in `claude --help` (2.1.296 and 2.1.354), but they work.
+- `--await-initialize` (hidden) makes the CLI read the `initialize` control request before anything
+  else, and exit with `initialize_not_first` if the first stdin line is something else. The driver
+  passes it on every resume: on a resume the CLI can rerun a tool call a hook deferred, and without
+  the flag it may do so before `initialize` has registered the hooks and the permission callback.
+  The driver always writes `initialize` first. It is left out when `ExtraArgs` passes it or
+  `--sdk-url`, which the CLI refuses together with it. Present in 2.1.296 and 2.1.354.
 - `--bare` is never used: it ignores subscription logins.
 - Working directory: `cmd.Dir` and `PWD` are both set to the worktree.
 - The CLI runs in its own **process group**. Close: close stdin, wait the grace period (5s),
@@ -78,7 +89,8 @@ claude -p --input-format=stream-json --output-format=stream-json --verbose
   secret is never in the CLI's environment, its command line or a file. With a Credential set,
   the CLI's other credential variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `CLAUDE_CODE_OAUTH_TOKEN` and the two `*_FILE_DESCRIPTOR` names) are dropped from the inherited
-  environment and refused in `Options.Env`. Probed on 2.1.296 and 2.1.312 (2026-10-29) with an
+  environment and refused in `Options.Env`. Probed on 2.1.296 and 2.1.312 (2026-10-29), and run
+  again on 2.1.354 (2026-12-22, same `initialize` sources), with an
   empty `CLAUDE_CONFIG_DIR`, a scratch `HOME` and bogus secrets (`TestRealCLICredential`):
   - The `initialize` reply's `account.tokenSource` is `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`
     for a token. For a key, `apiKeySource` is `ANTHROPIC_API_KEY`, the name the CLI gives a key
@@ -248,7 +260,9 @@ serving requests would deadlock here.
 
 - The reply is `{"behavior":"allow","updatedInput":{…}}`, with the original input when unchanged,
   as the SDKs send it. `"updatedPermissions":[…]` is optional.
-- A deny is `{"behavior":"deny","message":"…","interrupt":true?}`.
+- A deny is `{"behavior":"deny","message":"…","interrupt":true?}`. A blank message is sent as
+  `Denied`: the CLI can put the message in an error tool result, and the API refuses one with
+  empty content.
 - A callback error or panic becomes an error reply, which the CLI treats as a denial.
 - In-process (SDK MCP) tools are permission-checked too: their request carries
   `mcp_server:{name, source:"sdk"}`. List them in `AllowedTools` (`mcp__<server>__<tool>`) to skip
@@ -361,7 +375,7 @@ after an interrupt, a `priority:"now"` message started a new turn at once.
 - **Never run two processes on one session id.**
 - The init line repeats per turn, so read the session id from it, but do not treat a second init
   as a new session.
-- `--version` prints `2.1.296 (Claude Code)`. The initialize reply also carries
+- `--version` prints `2.1.354 (Claude Code)`. The initialize reply also carries
   `claude_code_version`; both are checked.
 
 ## Version policy: refuse by default
@@ -378,6 +392,41 @@ in a log is not seen until a run goes wrong. A refusal is loud, and the host can
 check below. To keep the pin, start from the versioned binary
 (`~/.local/share/claude/versions/<v>`) rather than the `~/.local/bin/claude` symlink, and keep
 `DISABLE_AUTOUPDATER=1`, which the driver sets.
+
+## Changes in 2.1.354
+
+Checked 2026-12-22 against 2.1.296: `claude --help` of both, the CLI's changelog for 2.1.297 to
+2.1.354, strings in both binaries, and the Python SDK's changes since the commit above.
+
+- **Resuming another account's session.** Since 2.1.341, `claude -p --resume` stops when the
+  session was started under another account or API key. Since 2.1.348 it also stops when a Claude
+  plan's session goes on with a Console API key. `--allow-account-switch` (new, `-p` only) or
+  `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` lets it go on, in the same session. The driver passes
+  neither: a host that resumes a session under another sign-in passes the flag in `ExtraArgs` and
+  the variable in `Options.Env`. A CLI older than 2.1.341 exits on the flag with
+  `error: unknown option '--allow-account-switch'`. A signed-in check on 2.1.354 with two Claude
+  plan sign-ins (a session made under one, its transcript copied to the other's projects folder,
+  then `--resume <id>`) completed with and without the flag: no stop and no warning. The stop is
+  from the changelog; a host passes the flag anyway, since it costs nothing.
+- **A login that ran out.** A resume under a sign-in whose login has expired ends at once with
+  `is_error: true`, `terminal_reason: api_error`, no `api_error_status`, and the result "Failed to
+  authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`
+  ...". The driver passes it through as the result's text.
+- **`keep_alive` lines** can appear in the stream-json output. They come through as
+  `KindUnknown` with `Raw` set; nothing in the driver waits on them.
+- **New `-p` result fields**: `credential_expires_at`, `ttft_ms`, `time_to_request_ms`, and in
+  each `modelUsage` entry `canonicalModel`, `provider` and `costBasis` (seen in the signed-in
+  check); `earlier_results` in `--output-format=json`. They stay in `Raw`.
+- `--strict-mcp-config` now reads "Only use built-in MCP servers and those from --mcp-config".
+  The driver's use is unchanged.
+- The `initialize` reply can carry `resumes_deferred_tool`, and the SDK now passes
+  `--await-initialize` on a resume. The driver does too (see "Process").
+- From the SDK: a blank deny message is replaced (see "CLI → driver"), and permission
+  updates must have every field their type needs or the CLI ignores all of them. The driver passes
+  `UpdatedPermissions` through as given, so that is the host's to get right.
+- Unchanged, checked: the hidden flags parse, `--permission-prompts` takes `host` and `none`, the
+  credential file descriptor variables, the `host_field` check on `afkTimeoutMs` in a host's
+  answer, and `Error in hook callback`.
 
 ## Re-verifying on a CLI upgrade
 
