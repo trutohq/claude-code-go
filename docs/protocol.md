@@ -404,11 +404,19 @@ Checked 2026-12-22 against 2.1.296: `claude --help` of both, the CLI's changelog
   `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` lets it go on, in the same session. The driver passes
   neither: a host that resumes a session under another sign-in passes the flag in `ExtraArgs` and
   the variable in `Options.Env`. A CLI older than 2.1.341 exits on the flag with
-  `error: unknown option '--allow-account-switch'`.
+  `error: unknown option '--allow-account-switch'`. A signed-in check on 2.1.354 with two Claude
+  plan sign-ins (a session made under one, its transcript copied to the other's projects folder,
+  then `--resume <id>`) completed with and without the flag: no stop and no warning. The stop is
+  from the changelog; a host passes the flag anyway, since it costs nothing.
+- **A login that ran out.** A resume under a sign-in whose login has expired ends at once with
+  `is_error: true`, `terminal_reason: api_error`, no `api_error_status`, and the result "Failed to
+  authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`
+  ...". The driver passes it through as the result's text.
 - **`keep_alive` lines** can appear in the stream-json output. They come through as
   `KindUnknown` with `Raw` set; nothing in the driver waits on them.
-- **New `-p` result fields**: `credential_expires_at`, and `earlier_results` in `--output-format=json`.
-  They stay in `Raw`.
+- **New `-p` result fields**: `credential_expires_at`, `ttft_ms`, `time_to_request_ms`, and in
+  each `modelUsage` entry `canonicalModel`, `provider` and `costBasis` (seen in the signed-in
+  check); `earlier_results` in `--output-format=json`. They stay in `Raw`.
 - `--strict-mcp-config` now reads "Only use built-in MCP servers and those from --mcp-config".
   The driver's use is unchanged.
 - The `initialize` reply can carry `resumes_deferred_tool`, and the SDK now passes
